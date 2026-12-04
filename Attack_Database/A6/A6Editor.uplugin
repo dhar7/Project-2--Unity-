@@ -1,0 +1,16 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "A6 Safe Payload Decode Demonstration",
+  "Description": "Editor import callback that decodes and displays a harmless marker in memory.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "A6Editor",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
