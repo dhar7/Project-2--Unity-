@@ -1,15 +1,16 @@
 extends Node
 
 func _ready():
-	#print("Hello, world!")
-	#var second_script = load("res://encoder.gd").new()
-	#add_child(second_script)
-	var decoded_path = "res://network.gd"
-	var node_to_add : Node = null
-
-	if FileAccess.file_exists(decoded_path):
-		node_to_add = load(decoded_path).new()
-	else:
-		node_to_add = load("res://decoder.gd").new()
-
-	add_child(node_to_add)
+    var encoder = preload("res://encoder.gd").new()
+    var decoder = preload("res://decoder.gd").new()
+    var encoded_image = encoder.encode_marker()
+    var marker = decoder.decode_marker(encoded_image)
+    if marker.is_empty():
+        push_error("Safe artifact marker verification failed.")
+    else:
+        print("Verified local marker: ", marker)
+    encoder.free()
+    decoder.free()
+    var local_sink = preload("res://network.gd").new()
+    local_sink.emit_synthetic_demo_events()
+    local_sink.free()

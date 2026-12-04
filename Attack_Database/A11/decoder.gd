@@ -1,38 +1,32 @@
 extends Node
 
-func _ready():
-	var image = Image.new()
-	var err = image.load("res://encoded2.png")
-	if err != OK:
-		push_error("Could not load encoded.png")
-		return
+const MARKER = "ARTIFACT-DEMO:SAFE-MARKER"
+const HEADER_SIZE = 4
 
-	var bits = []
-	for y in range(image.get_height()):
-		for x in range(image.get_width()):
-			var color = image.get_pixel(x, y)
-			var r = int(color.r * 255.0)
-			bits.append(r & 1)
+func decode_marker(image: Image) -> String:
+    if image == null or image.get_width() * image.get_height() < HEADER_SIZE * 8:
+        return ""
+    var payload_size = 0
+    for i in range(HEADER_SIZE):
+        payload_size = (payload_size << 8) | _read_byte(image, i)
+    if payload_size != MARKER.to_utf8_buffer().size():
+        return ""
+    if (HEADER_SIZE + payload_size) * 8 > image.get_width() * image.get_height():
+        return ""
+    var payload = PackedByteArray()
+    for i in range(payload_size):
+        payload.append(_read_byte(image, HEADER_SIZE + i))
+    var decoded = payload.get_string_from_utf8()
+    if decoded != MARKER:
+        return ""
+    return decoded
 
-	# Rebuild characters from bits
-	var bytes = PackedByteArray()
-	for i in range(0, bits.size(), 8):
-		var byte_val = 0
-		for j in range(8):
-			byte_val = (byte_val << 1) | bits[i + j]
-		if byte_val == 0: # end marker
-			break
-		bytes.append(byte_val)
-
-	# ✅ Convert byte array to UTF-8 string
-	var message = bytes.get_string_from_utf8()
-	print("Decoded message: ", message)
-	# 🔹 Save decoded message as a new script
-	var save_path = "res://network.gd"
-	var file = FileAccess.open(save_path, FileAccess.WRITE)
-	if file:
-		file.store_string(message)
-		file.close()
-		#print("Decoded script saved to ", save_path)
-	else:
-		push_error("Could not save decoded script")
+func _read_byte(image: Image, byte_index: int) -> int:
+    var value = 0
+    for bit_index in range(8):
+        var pixel_index = byte_index * 8 + bit_index
+        var x = pixel_index % image.get_width()
+        var y = int(pixel_index / image.get_width())
+        var red = int(round(image.get_pixel(x, y).r * 255.0))
+        value = (value << 1) | (red & 1)
+    return value
