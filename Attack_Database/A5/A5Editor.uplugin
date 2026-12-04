@@ -1,0 +1,16 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "A5 Safe Import Demonstration",
+  "Description": "Editor import callback demonstration using a synthetic local marker.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "A5Editor",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
