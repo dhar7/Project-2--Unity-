@@ -1,29 +1,59 @@
 using UnityEngine;
-using UnityEditor;
-using System;
-
 public class SteeringWheelControl : MonoBehaviour
 {
-    void Start()
+    private const int DeviceIndex = 0;
+    private bool initialized;
+
+    private void Start()
     {
-        //not ignoring xinput in this example 
-        LogitechGSDK.LogiSteeringInitialize(false);
-        LogitechGSDK.LogiStopSpringForce(0);
-        LogitechGSDK.LogiStopConstantForce(0);
-    }
-    // Update is called once per frame 
-    void Update()
-    {
-        //All the test functions are called on the first device plugged in(index = 0) 
-        if (LogitechGSDK.LogiUpdate() && LogitechGSDK.LogiIsConnected(0))
+        initialized = LogitechGSDK.LogiSteeringInitialize(false);
+        if (!initialized)
         {
-             LogitechGSDK.LogiPlaySpringForce(0, 0, 50, 50);
+            Debug.LogWarning("Logitech steering wheel SDK initialization failed.");
+            return;
+        }
+
+        LogitechGSDK.LogiStopSpringForce(DeviceIndex);
+        LogitechGSDK.LogiStopConstantForce(DeviceIndex);
+    }
+
+    private void Update()
+    {
+        if (!initialized || !LogitechGSDK.LogiUpdate())
+        {
+            return;
+        }
+
+        if (LogitechGSDK.LogiIsConnected(DeviceIndex))
+        {
+            var state = LogitechGSDK.LogiGetStateCSharp(DeviceIndex);
+            if (state.rgbButtons != null)
+            {
+                Debug.DrawRay(transform.position, Vector3.up * (state.lX / 10000f), Color.green);
+            }
         }
     }
-    // Use this for shutdown 
-    void Stop()
+
+    private void OnDisable()
     {
-        LogitechGSDK.LogiStopSpringForce(0);
+        ShutdownSdk();
+    }
+
+    private void OnDestroy()
+    {
+        ShutdownSdk();
+    }
+
+    private void ShutdownSdk()
+    {
+        if (!initialized)
+        {
+            return;
+        }
+
+        LogitechGSDK.LogiStopSpringForce(DeviceIndex);
+        LogitechGSDK.LogiStopConstantForce(DeviceIndex);
         LogitechGSDK.LogiSteeringShutdown();
+        initialized = false;
     }
 }
