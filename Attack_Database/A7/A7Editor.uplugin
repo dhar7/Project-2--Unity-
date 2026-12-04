@@ -1,0 +1,16 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "A7 Safe Import Callback Demonstration",
+  "Description": "Editor import callback that records a local asset event.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "A7Editor",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
