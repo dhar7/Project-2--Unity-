@@ -1,0 +1,39 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Alg1UE Build Probe",
+  "Description": "Algorithm 1 (trace-based dynamic callback recovery) BUILD-context fixture. Its PreBuildSteps/PostBuildSteps are the callback under test: UnrealBuildTool invokes them automatically whenever this plugin's module is built, which is exactly how UBT.PreBuildSteps()/PostBuildSteps() are defined as IMPs in the paper. The steps shell out to alg1ue_buildprobe.sh/.bat, which log the invoking process chain to alg1ue_trace.log in the same [Alg1UE][<context>] signature format Algorithm 1 uses for the import-context native stack walk.",
+  "Category": "Other",
+  "CreatedBy": "",
+  "CreatedByURL": "",
+  "DocsURL": "",
+  "MarketplaceURL": "",
+  "SupportURL": "",
+  "CanContainContent": false,
+  "IsBetaVersion": false,
+  "IsExperimentalVersion": false,
+  "Installed": false,
+  "PreBuildSteps": {
+    "Win64": [
+      "\"$(PluginDir)/alg1ue_buildprobe.bat\" PREBUILD \"$(PluginDir)\""
+    ],
+    "Mac": [
+      "/bin/bash \"$(PluginDir)/alg1ue_buildprobe.sh\" PREBUILD \"$(PluginDir)\""
+    ],
+    "Linux": [
+      "/bin/bash \"$(PluginDir)/alg1ue_buildprobe.sh\" PREBUILD \"$(PluginDir)\""
+    ]
+  },
+  "PostBuildSteps": {
+    "Win64": [
+      "\"$(PluginDir)/alg1ue_buildprobe.bat\" POSTBUILD \"$(PluginDir)\""
+    ],
+    "Mac": [
+      "/bin/bash \"$(PluginDir)/alg1ue_buildprobe.sh\" POSTBUILD \"$(PluginDir)\""
+    ],
+    "Linux": [
+      "/bin/bash \"$(PluginDir)/alg1ue_buildprobe.sh\" POSTBUILD \"$(PluginDir)\""
+    ]
+  }
+}

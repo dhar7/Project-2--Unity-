@@ -1,3 +1,7 @@
+// DEPRECATED: early draft duplicate of the same idea as alg1unity.cs, with the same gaps (only
+// OnPostprocessAllAssets + 3 of 4 export callbacks; OnFilterAssemblies missing; no coverage of
+// the other 24 import IMPs in Table 6). Kept for reference; alg1unity.cs is the fixed,
+// comprehensive implementation — don't copy both into the same project.
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.Build;

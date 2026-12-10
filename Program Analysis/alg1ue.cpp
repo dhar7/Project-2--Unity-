@@ -1,3 +1,13 @@
+// Algorithm 1 (trace-based dynamic callback recovery) for Unreal Engine 5 — IMPORT context only.
+//
+// Build-context capture used to be attempted here via FEditorDelegates::OnLightingBuildStarted,
+// but that delegate fires for an in-editor lightmap bake, not for UnrealBuildTool's build/package
+// pipeline. UBT.PreBuildSteps()/PostBuildSteps() execute inside UnrealBuildTool, which always runs
+// as a separate process from the Editor (even for an in-editor "Compile"/hot-reload build), so a
+// native C++ stack walk taken from inside the Editor process can never contain those frames,
+// whichever Editor delegate triggers it. Build-context recovery is therefore implemented
+// out-of-process in BuildProbe/ (see BuildProbe/README.md), driven by UBT's own PreBuildSteps/
+// PostBuildSteps hooks for a plugin, and is not part of this file.
 #include "Editor.h"
 #include "Factories/Factory.h"
 #include "HAL/PlatformStackWalk.h"
@@ -6,7 +16,7 @@
 namespace
 {
     FDelegateHandle ImportDelegateHandle;
-    FDelegateHandle BuildDelegateHandle;
+    FDelegateHandle EditorInitializedHandle;
 
     FString GetFrameSignature(uint64 ProgramCounter)
     {
@@ -62,9 +72,16 @@ namespace
         }
     }
 
-    void OnLightingBuildStarted()
+    void OnEditorInitialized(double)
     {
-        CaptureTrace(TEXT("BUILD"));
+        if (GEditor && !ImportDelegateHandle.IsValid())
+        {
+            if (UImportSubsystem* ImportSubsystem = GEditor->GetEditorSubsystem<UImportSubsystem>())
+            {
+                ImportDelegateHandle = ImportSubsystem->OnAssetPostImport.AddStatic(&OnAssetPostImport);
+            }
+        }
+        EditorInitializedHandle.Reset();
     }
 }
 
@@ -79,17 +96,22 @@ namespace Alg1UETrace
 
         if (GEditor)
         {
-            if (UImportSubsystem* ImportSubsystem = GEditor->GetEditorSubsystem<UImportSubsystem>())
-            {
-                ImportDelegateHandle = ImportSubsystem->OnAssetPostImport.AddStatic(&OnAssetPostImport);
-            }
+            OnEditorInitialized(0.0);
         }
-
-        BuildDelegateHandle = FEditorDelegates::OnLightingBuildStarted.AddStatic(&OnLightingBuildStarted);
+        else
+        {
+            EditorInitializedHandle = FEditorDelegates::OnEditorInitialized.AddStatic(&OnEditorInitialized);
+        }
     }
 
     void Unregister()
     {
+        if (EditorInitializedHandle.IsValid())
+        {
+            FEditorDelegates::OnEditorInitialized.Remove(EditorInitializedHandle);
+            EditorInitializedHandle.Reset();
+        }
+
         if (GEditor && ImportDelegateHandle.IsValid())
         {
             if (UImportSubsystem* ImportSubsystem = GEditor->GetEditorSubsystem<UImportSubsystem>())
@@ -97,12 +119,6 @@ namespace Alg1UETrace
                 ImportSubsystem->OnAssetPostImport.Remove(ImportDelegateHandle);
             }
             ImportDelegateHandle.Reset();
-        }
-
-        if (BuildDelegateHandle.IsValid())
-        {
-            FEditorDelegates::OnLightingBuildStarted.Remove(BuildDelegateHandle);
-            BuildDelegateHandle.Reset();
         }
     }
 }

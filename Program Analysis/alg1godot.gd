@@ -35,23 +35,11 @@ func _get_option_visibility(path, option_name, options):
 # -------------------------------------------
 
 func _import(source_file, save_path, options, platform_variants, gen_files):
-	# 1. Notify that the Import Hook was triggered (The IMP)
-	print("\n[Alg1] --- IMPORT INTERCEPTED ---")
-	print("[Alg1] Target Asset: " + source_file)
-	
-	# 2. Attempt to get the stack
+	print("[Alg1Godot][IMP] EditorImportPlugin._import | " + source_file)
 	var trace = get_stack()
-	
-	if trace.size() > 0:
-		# If called by another script
-		print("[Alg1] Execution Trace (Script):")
-		for frame in trace:
-			var m = frame["function"]
-			var source = frame.get("source", "unknown")
-			print("    > " + str(source) + " :: " + str(m))
-
-		
-	print("[Alg1] --- END ANALYSIS ---\n")
-
-	# 4. Save a dummy resource to satisfy the pipeline
+	for frame in trace:
+		var function_name = str(frame.get("function", ""))
+		var source_name = str(frame.get("source", ""))
+		if function_name != "_import":
+			print("[Alg1Godot][FRAME] " + source_name + " :: " + function_name)
 	return ResourceSaver.save(Resource.new(), save_path + "." + _get_save_extension())
