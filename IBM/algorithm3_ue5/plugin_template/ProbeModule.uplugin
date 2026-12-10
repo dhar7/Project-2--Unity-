@@ -1,0 +1,24 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "ProbeModule",
+  "Description": "Algorithm 3 probe: binds UE5's four import-context delegates (Table 7 IDs 30-33) and writes a sentinel file from each handler.",
+  "Category": "Other",
+  "CreatedBy": "",
+  "CreatedByURL": "",
+  "DocsURL": "",
+  "MarketplaceURL": "",
+  "SupportURL": "",
+  "CanContainContent": false,
+  "IsBetaVersion": false,
+  "IsExperimentalVersion": false,
+  "Installed": false,
+  "Modules": [
+    {
+      "Name": "ProbeModule",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
+    }
+  ]
+}

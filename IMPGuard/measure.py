@@ -1,632 +1,575 @@
-\
-#!/usr/bin/env python3
-"""
-RT3DE IMP Measurement Study
-
-This script scans >=1000 third‑party packages per engine (Unity/UE5/Godot) and detects
-usage of the paper's extracted IMPs (Tables 1/2/6/7). It also flags packages for
-manual review if conservative "suspicious sink" patterns appear in the same files as IMPs.
-
-Sources used (code-visible):
-- Unity: OpenUPM registry (package tarballs)
-- Godot: Godot Asset Library API (downloadable zips)
-- UE5: GitHub search for .uplugin repos (download zipballs)
-
-Outputs:
-- packages_scanned.csv
-- imps_frequency.csv
-- suspicious_candidates.csv
-
-Note: This is a measurement tool, not a malware detector.
-"""
-
 from __future__ import annotations
 
 import argparse
 import csv
 import hashlib
-import json
 import os
 import re
-import shutil
 import sys
 import tarfile
-import tempfile
-import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import quote, urlparse
 
 import requests
-import yaml
 from tqdm import tqdm
 
-from imps_catalog import catalog as imp_catalog, SUSPICIOUS_PATTERNS
+csv.field_size_limit(sys.maxsize)
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Old"))
 
-# -----------------------
-# Small utilities
-# -----------------------
+from imps_catalog import catalog as imp_catalog
+
+MAX_SOURCE_FILE_BYTES = 2_000_000
+CAPABILITY_PATTERNS = {
+    "unity": {
+        "Cfw": [r"\b(?:File\.(?:WriteAllText|WriteAllBytes|AppendAllText|AppendAllBytes|Delete|Move|Copy)|Directory\.(?:CreateDirectory|Delete|Move)|FileStream)\b"],
+        "Cps": [r"\bProcess\.Start\s*\("],
+        "Cnet": [r"\b(?:HttpClient|WebClient|UnityWebRequest|Socket|TcpClient|UdpClient|WebRequest)\b"],
+        "Cdl": [r"\b(?:Assembly\.(?:Load|LoadFrom|LoadFile)|Type\.GetType|Activator\.CreateInstance|AssemblyLoadContext\.)"],
+        "Cam": [r"\b(?:AssetDatabase\.(?:ImportAsset|Refresh|CreateAsset|DeleteAsset|MoveAsset|CopyAsset|SaveAssets)|SaveAndReimport|EditorUtility\.SetDirty)\b"],
+    },
+    "ue5": {
+        "Cfw": [r"\b(?:FFileHelper::Save\w*|IFileManager::Get\(\)\.(?:CreateFileWriter|Delete|Move)|CreateFileW?|std::ofstream|FArchive)\b"],
+        "Cps": [r"\b(?:FPlatformProcess::(?:CreateProc|ExecProcess)|system\s*\(|WinExec\s*\(|ShellExecute\w*\s*\()"],
+        "Cnet": [r"\b(?:IHttpRequest|FHttpModule|FSocket|FUdpSocketBuilder|FTcpSocketBuilder)\b"],
+        "Cdl": [r"\b(?:FModuleManager::LoadModule\w*|StaticLoadClass|StaticLoadObject|LoadClass\s*<|LoadObject\s*<|ProcessEvent\s*\()"],
+        "Cam": [r"\b(?:FAssetToolsModule|IAssetTools|AssetCreated\s*\(|PostEditChange\s*\(|SavePackage\s*\(|UFactory)\b"],
+    },
+    "godot": {
+        "Cfw": [r"\b(?:FileAccess\.open\s*\([^\n]*\b(?:WRITE|READ_WRITE|APPEND)\b|DirAccess\.(?:make_dir|remove|rename))"],
+        "Cps": [r"\bOS\.(?:execute|create_process)\s*\("],
+        "Cnet": [r"\b(?:HTTPClient|HTTPRequest|TCPServer|StreamPeerTCP|StreamPeerUDP|WebSocketPeer)\b"],
+        "Cdl": [r"\b(?:load\s*\(|ResourceLoader\.load\s*\(|ClassDB\.instantiate\s*\(|GDExtension)"],
+        "Cam": [r"\b(?:EditorFileSystem|ResourceSaver\.save|ResourceImporter|scan_sources\s*\(|EditorInterface\.get_resource_filesystem)\b"],
+    },
+}
+
 
 def _sha1(s: str) -> str:
     return hashlib.sha1(s.encode("utf-8")).hexdigest()
 
-def _safe_mkdir(p: Path) -> None:
-    p.mkdir(parents=True, exist_ok=True)
 
-def _http_get(url: str, *, headers: Optional[Dict[str, str]] = None, timeout: int = 40, retries: int = 3) -> requests.Response:
-    last = None
-    for i in range(retries):
-        try:
-            r = requests.get(url, headers=headers, timeout=timeout, allow_redirects=True)
-            r.raise_for_status()
-            return r
-        except Exception as e:
-            last = e
-            time.sleep(1.0 + 0.5 * i)
-    raise RuntimeError(f"GET failed after {retries} retries: {url} ({last})")
-
-def _http_get_json(url: str, *, headers: Optional[Dict[str, str]] = None, timeout: int = 40, retries: int = 3) -> Any:
-    r = _http_get(url, headers=headers, timeout=timeout, retries=retries)
-    return r.json()
-
-def _download(url: str, dest: Path, *, headers: Optional[Dict[str, str]] = None, timeout: int = 60) -> None:
-    # streaming download (handles bigger files)
-    with requests.get(url, headers=headers, timeout=timeout, stream=True, allow_redirects=True) as r:
-        r.raise_for_status()
-        with dest.open("wb") as f:
-            for chunk in r.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    f.write(chunk)
-
-def _read_text(path: Path, max_bytes: int = 2_000_000) -> str:
-    try:
-        b = path.read_bytes()
-        if len(b) > max_bytes:
-            b = b[:max_bytes]
-        return b.decode("utf-8", errors="ignore")
-    except Exception:
-        return ""
+def _is_github_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "github.com" or host.endswith(".github.com")
 
 
-# -----------------------
-# Data models
-# -----------------------
-
-@dataclass
-class PackageRef:
-    engine: str               # unity | ue5 | godot
-    pkg_id: str               # unique id in its source (name/repo/id)
-    name: str                 # display name
-    source: str               # openupm | godot_assetlib | github
-    source_url: str           # landing URL
-    download_url: str         # archive URL (tarball/zipball)
-    popularity: Dict[str, Any]  # arbitrary metrics (stars, downloads, rating, etc.)
+def _normalize_archive_member(name: str) -> str:
+    normalized = name
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.lstrip("/")
+    return normalized.split("/", 1)[1] if "/" in normalized else normalized
 
 
-# -----------------------
-# Package collectors
-# -----------------------
+def _download_candidate_archive(
+    row: Dict[str, str],
+    cache_dir: Path,
+    github_token: Optional[str],
+) -> Path:
+    engine = (row.get("engine") or "").strip()
+    full_name = (row.get("full_name") or row.get("pkg_id") or row.get("name") or "").strip()
+    branch = (row.get("default_branch") or "").strip() or "HEAD"
+    download_url = (row.get("download_url") or "").strip()
 
-def collect_openupm_unity(limit: int) -> List[PackageRef]:
-    """
-    Collect Unity packages from the OpenUPM registry via the npm search API.
-    Registry base: https://package.openupm.com
-
-    We use:
-      GET /-/v1/search?text=com.&size=250&from=0
-
-    Then for each package name:
-      GET /{name}  (npm metadata JSON)
-    """
-    base = "https://package.openupm.com"
-    size = 250
-    pkgs: List[PackageRef] = []
-    offset = 0
-
-    while len(pkgs) < limit:
-        url = f"{base}/-/v1/search?text=com.&size={size}&from={offset}"
-        data = _http_get_json(url)
-        objects = data.get("objects", [])
-        if not objects:
-            break
-
-        for obj in objects:
-            pkg = obj.get("package", {})
-            name = pkg.get("name")
-            if not name:
-                continue
-
-            # Fetch detailed metadata to get tarball URL
-            meta = _http_get_json(f"{base}/{name}")
-            dist_tags = meta.get("dist-tags", {})
-            latest = dist_tags.get("latest")
-            versions = meta.get("versions", {})
-            if latest and latest in versions:
-                ver_obj = versions[latest]
-            else:
-                # fallback: pick any version
-                ver_obj = next(iter(versions.values()), {})
-
-            dist = ver_obj.get("dist", {}) if isinstance(ver_obj, dict) else {}
-            tarball = dist.get("tarball") or ""
-            if not tarball:
-                continue
-
-            repo_url = ""
-            links = pkg.get("links", {}) if isinstance(pkg, dict) else {}
-            repo_url = links.get("repository", "") or ""
-            # sometimes repository is under ver_obj["repository"]
-            if not repo_url:
-                repo = ver_obj.get("repository", {}) if isinstance(ver_obj, dict) else {}
-                if isinstance(repo, dict):
-                    repo_url = repo.get("url", "") or ""
-                elif isinstance(repo, str):
-                    repo_url = repo
-
-            pkgs.append(PackageRef(
-                engine="unity",
-                pkg_id=name,
-                name=name,
-                source="openupm",
-                source_url=f"https://openupm.com/packages/{name}/",
-                download_url=tarball,
-                popularity={
-                    "version": ver_obj.get("version"),
-                    "repository": repo_url,
-                    "score": obj.get("score", {}),
-                }
-            ))
-            if len(pkgs) >= limit:
-                break
-
-        offset += size
-
-    return pkgs[:limit]
-
-
-def collect_godot_asset_library(limit: int) -> List[PackageRef]:
-    """
-    Collect Godot assets from the official Asset Library API.
-    API docs: https://github.com/godotengine/godot-asset-library/blob/master/API.md
-
-    Endpoint (stable):
-      https://godotengine.org/asset-library/api/asset?page=1&page_length=500
-    """
-    api = "https://godotengine.org/asset-library/api/asset"
-    page_len = 500
-    page = 1
-    pkgs: List[PackageRef] = []
-
-    while len(pkgs) < limit:
-        url = f"{api}?page={page}&page_length={page_len}"
-        data = _http_get_json(url)
-        results = data.get("result", [])
-        if not results:
-            break
-
-        for a in results:
-            aid = str(a.get("asset_id") or a.get("id") or "")
-            title = str(a.get("title") or a.get("name") or f"asset_{aid}")
-            download_url = str(a.get("download_url") or "")
-            if not download_url:
-                # some API responses include download_url without scheme
-                continue
-            # download_url can be relative; normalize
-            if download_url.startswith("/"):
-                download_url = "https://godotengine.org" + download_url
-
-            browse_url = str(a.get("browse_url") or a.get("source_url") or "")
-            if browse_url.startswith("/"):
-                browse_url = "https://godotengine.org" + browse_url
-
-            pkgs.append(PackageRef(
-                engine="godot",
-                pkg_id=aid or title,
-                name=title,
-                source="godot_assetlib",
-                source_url=browse_url or f"https://godotengine.org/asset-library/asset/{aid}",
-                download_url=download_url,
-                popularity={
-                    "download_count": a.get("download_count"),
-                    "rating": a.get("rating"),
-                    "author": a.get("author"),
-                    "license": a.get("license"),
-                }
-            ))
-            if len(pkgs) >= limit:
-                break
-
-        page += 1
-
-    return pkgs[:limit]
-
-
-def collect_ue5_github_uplugin(limit: int, github_token: Optional[str]) -> List[PackageRef]:
-    """
-    Collect UE plugins from GitHub by searching for `.uplugin` files.
-
-    Uses GitHub Search API (code search):
-      https://api.github.com/search/code?q=extension:uplugin&per_page=100&page=1
-
-    NOTE: GitHub caps search results at 1000. We collect up to `limit` unique repos from that.
-    """
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if github_token:
-        headers["Authorization"] = f"token {github_token}"
-
-    query = "extension:uplugin"
-    per_page = 100
-    page = 1
-    repos: Dict[str, Dict[str, Any]] = {}
-
-    while len(repos) < limit and page <= 10:  # 10*100 = 1000 max for search
-        url = f"https://api.github.com/search/code?q={query}&per_page={per_page}&page={page}"
-        try:
-            data = _http_get_json(url, headers=headers)
-        except RuntimeError as e:
-            msg = str(e)
-            if "403" in msg:
-                token_hint = "" if github_token else " Set GITHUB_TOKEN (or pass --github-token) for higher GitHub API limits."
-                print(
-                    f"WARNING: GitHub code search was rate-limited/forbidden on page {page}. "
-                    f"Continuing with {len(repos)} UE repos collected so far.{token_hint}",
-                    file=sys.stderr,
-                )
-                break
-            print(
-                f"WARNING: GitHub code search failed on page {page}. "
-                f"Continuing with {len(repos)} UE repos collected so far. ({msg})",
-                file=sys.stderr,
-            )
-            break
-        items = data.get("items", [])
-        if not items:
-            break
-
-        for it in items:
-            repo = it.get("repository", {})
-            full = repo.get("full_name")
-            if not full:
-                continue
-            if full not in repos:
-                repos[full] = repo
-            if len(repos) >= limit:
-                break
-
-        page += 1
-
-    out: List[PackageRef] = []
-    for full, repo in list(repos.items())[:limit]:
-        html_url = repo.get("html_url") or f"https://github.com/{full}"
-        # zipball via API (resolves default branch)
-        zip_url = f"https://api.github.com/repos/{full}/zipball"
-        out.append(PackageRef(
-            engine="ue5",
-            pkg_id=full,
-            name=full,
-            source="github",
-            source_url=html_url,
-            download_url=zip_url,
-            popularity={
-                "stargazers_count": repo.get("stargazers_count"),
-                "forks_count": repo.get("forks_count"),
-                "updated_at": repo.get("updated_at"),
-            }
-        ))
-    return out
-
-
-# -----------------------
-# Archive fetch + extract
-# -----------------------
-
-def fetch_and_extract(pkg: PackageRef, cache_dir: Path, work_dir: Path, github_token: Optional[str]) -> Path:
-    """
-    Download the package archive (tarball/zipball) into cache, extract into work_dir/pkg_id/,
-    return the extracted root path.
-    """
-    _safe_mkdir(cache_dir)
-    _safe_mkdir(work_dir)
-
-    # Choose filename based on URL hash (safe for any source)
-    cache_key = _sha1(pkg.download_url)
-    # heuristic extension
-    ext = ".zip"
-    if pkg.download_url.endswith(".tgz") or "tgz" in pkg.download_url or "tarball" in pkg.download_url:
-        ext = ".tgz"
-    cache_file = cache_dir / f"{pkg.engine}_{cache_key}{ext}"
-
-    headers = {}
-    if pkg.source == "github" and github_token:
-        headers["Authorization"] = f"token {github_token}"
-
-    if not cache_file.exists():
-        _download(pkg.download_url, cache_file, headers=headers)
-
-    dest = work_dir / f"{pkg.engine}_{_sha1(pkg.pkg_id)}"
-    if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
-    _safe_mkdir(dest)
-
-    # Extract
-    if cache_file.suffix == ".zip":
-        with zipfile.ZipFile(cache_file, "r") as z:
-            z.extractall(dest)
+    if download_url and not row.get("full_name"):
+        url = download_url
+        cache_key = _sha1(download_url)
+    elif full_name:
+        url = f"https://codeload.github.com/{full_name}/zip/refs/heads/{quote(branch, safe='')}"
+        cache_key = _sha1(f"{full_name}@{branch}")
     else:
-        # tar.gz / tgz
-        with tarfile.open(cache_file, "r:*") as tf:
-            tf.extractall(dest)
+        raise ValueError("Row is missing both download_url and full_name/pkg_id")
 
-    # Many archives create a single top-level folder; normalize to that if exists
-    children = [p for p in dest.iterdir() if p.is_dir()]
-    if len(children) == 1:
-        return children[0]
-    return dest
+    ext = ".tgz" if (url.endswith(".tgz") or url.endswith(".tar.gz") or "tgz" in url or "tarball" in url) else ".zip"
 
-
-# -----------------------
-# Scanner
-# -----------------------
-
-@dataclass
-class ScanResult:
-    pkg: PackageRef
-    imp_hits: Dict[str, List[str]]          # imp -> evidence file paths (relative)
-    suspicious_files: Dict[str, List[str]]  # file -> matched suspicious patterns
-    errors: List[str]
-
-def scan_tree(root: Path, engine: str, max_file_bytes: int = 2_000_000) -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
-    """
-    Scan extracted directory for IMP patterns (for the given engine) and suspicious sinks.
-
-    Returns:
-      (imp_hits, suspicious_files)
-    """
-    imps = [e for e in imp_catalog() if e["engine"] == engine]
-
-    # Precompile regex
-    for e in imps:
-        e["_compiled"] = [re.compile(rx, re.MULTILINE) for rx in e["regexes"]]
-
-    susp_rxs = [re.compile(rx, re.MULTILINE) for rx in SUSPICIOUS_PATTERNS.get(engine, [])]
-
-    imp_hits: Dict[str, List[str]] = {}
-    suspicious_files: Dict[str, List[str]] = {}
-
-    # group by extension for speed
-    by_ext: Dict[str, List[Dict[str, Any]]] = {}
-    for e in imps:
-        for ext in e["file_extensions"]:
-            by_ext.setdefault(ext, []).append(e)
-
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        ext = path.suffix.lower()
-        if ext not in by_ext and ext not in [".gdextension"]:
-            # skip irrelevant extensions early
-            continue
-
-        text = _read_text(path, max_bytes=max_file_bytes)
-        if not text:
-            continue
-
-        rel = str(path.relative_to(root))
-
-        # suspicious sinks
-        matches: List[str] = []
-        for rx in susp_rxs:
-            if rx.search(text):
-                matches.append(rx.pattern)
-        if matches:
-            suspicious_files[rel] = matches
-
-        # IMPs
-        for e in by_ext.get(ext, []):
-            # required_all
-            if any(s not in text for s in e["required_all"]):
-                continue
-            # required_any
-            if e["required_any"]:
-                if not any(s in text for s in e["required_any"]):
-                    continue
-
-            if e["regex_mode"] == "all":
-                ok = all(rx.search(text) for rx in e["_compiled"])
-            else:
-                ok = any(rx.search(text) for rx in e["_compiled"])
-
-            if ok:
-                imp_hits.setdefault(e["imp"], []).append(rel)
-
-    return imp_hits, suspicious_files
-
-
-def scan_package(pkg: PackageRef, cache_dir: Path, work_dir: Path, github_token: Optional[str]) -> ScanResult:
-    errors: List[str] = []
-    try:
-        extracted = fetch_and_extract(pkg, cache_dir, work_dir, github_token)
-    except Exception as e:
-        return ScanResult(pkg=pkg, imp_hits={}, suspicious_files={}, errors=[f"download/extract failed: {e}"])
-
-    try:
-        imp_hits, suspicious_files = scan_tree(extracted, pkg.engine)
-    except Exception as e:
-        errors.append(f"scan failed: {e}")
-        imp_hits, suspicious_files = {}, {}
-
-    # cleanup extracted to save disk
-    try:
-        shutil.rmtree(extracted.parent, ignore_errors=True)
-    except Exception:
-        pass
-
-    return ScanResult(pkg=pkg, imp_hits=imp_hits, suspicious_files=suspicious_files, errors=errors)
-
-
-# -----------------------
-# Output
-# -----------------------
-
-def write_outputs(results: List[ScanResult], out_dir: Path) -> None:
-    _safe_mkdir(out_dir)
-
-    # packages_scanned.csv
-    packages_csv = out_dir / "packages_scanned.csv"
-    fields = [
-        "engine","source","pkg_id","name","source_url","download_url",
-        "popularity_json",
-        "imp_count","imps","evidence_files",
-        "suspicious","suspicious_files",
-        "errors",
+    # Reuse existing cached archives from either IMPGuard or legacy archive caches.
+    candidate_paths = [
+        cache_dir / f"{cache_key}{ext}",
+        cache_dir / f"{cache_key}.zip",
+        cache_dir / f"{engine}_{cache_key}{ext}",
     ]
-    with packages_csv.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        for r in results:
-            imps = sorted(r.imp_hits.keys())
-            evidence_files = sorted({p for ps in r.imp_hits.values() for p in ps})
-            suspicious_in_imp_files = sorted({p for p in evidence_files if p in r.suspicious_files})
+    if engine == "godot":
+        candidate_paths.append(cache_dir.parent / ".cache_archives_godot" / f"{engine}_{cache_key}{ext}")
+    for existing in candidate_paths:
+        if existing.exists():
+            return existing
 
-            w.writerow({
-                "engine": r.pkg.engine,
-                "source": r.pkg.source,
-                "pkg_id": r.pkg.pkg_id,
-                "name": r.pkg.name,
-                "source_url": r.pkg.source_url,
-                "download_url": r.pkg.download_url,
-                "popularity_json": json.dumps(r.pkg.popularity, ensure_ascii=False),
-                "imp_count": len(imps),
-                "imps": ";".join(imps),
-                "evidence_files": ";".join(evidence_files),
-                "suspicious": "1" if suspicious_in_imp_files else "0",
-                "suspicious_files": ";".join(suspicious_in_imp_files),
-                "errors": ";".join(r.errors),
-            })
+    cache_path = cache_dir / f"{cache_key}{ext}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
 
-    # imps_frequency.csv
-    freq: Dict[Tuple[str, str], int] = {}
-    for r in results:
-        for imp in r.imp_hits.keys():
-            freq[(r.pkg.engine, imp)] = freq.get((r.pkg.engine, imp), 0) + 1
+    headers: Dict[str, str] = {}
+    if _is_github_url(url):
+        headers["Accept"] = "application/vnd.github+json"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+        if github_token:
+            headers["Authorization"] = f"Bearer {github_token}"
 
-    freq_csv = out_dir / "imps_frequency.csv"
-    with freq_csv.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["engine","imp","packages_with_imp"])
-        w.writeheader()
-        for (engine, imp), c in sorted(freq.items(), key=lambda x: (x[0][0], -x[1], x[0][1])):
-            w.writerow({"engine": engine, "imp": imp, "packages_with_imp": c})
+    response = requests.get(url, headers=headers or None, timeout=90, stream=True, allow_redirects=True)
+    response.raise_for_status()
+    partial_path = cache_path.with_suffix(cache_path.suffix + ".part")
+    try:
+        with partial_path.open("wb") as stream:
+            for chunk in response.iter_content(chunk_size=1024 * 256):
+                if chunk:
+                    stream.write(chunk)
+        partial_path.replace(cache_path)
+    finally:
+        response.close()
+        if partial_path.exists():
+            partial_path.unlink()
+    return cache_path
 
-    # suspicious_candidates.csv (subset)
-    sus_csv = out_dir / "suspicious_candidates.csv"
-    with sus_csv.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["engine","pkg_id","name","source_url","imps","suspicious_files","popularity_json"])
-        w.writeheader()
-        for r in results:
-            imps = sorted(r.imp_hits.keys())
-            if not imps:
+
+def _iter_matching_archive_texts(
+    archive_path: Path,
+    allowed_extensions: set[str],
+) -> Iterable[Tuple[str, str, str]]:
+    if zipfile.is_zipfile(archive_path):
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            for archive_name in archive.namelist():
+                if not archive_name or archive_name.endswith("/"):
+                    continue
+                script = _normalize_archive_member(archive_name)
+                extension = Path(script).suffix.lower()
+                if extension not in allowed_extensions:
+                    continue
+                try:
+                    text = archive.read(archive_name)[:MAX_SOURCE_FILE_BYTES].decode("utf-8", errors="ignore")
+                except Exception:
+                    continue
+                if text:
+                    yield script, extension, text
+    else:
+        with tarfile.open(archive_path, "r:*") as archive:
+            for member in archive:
+                if not member.isfile():
+                    continue
+                script = _normalize_archive_member(member.name)
+                extension = Path(script).suffix.lower()
+                if extension not in allowed_extensions:
+                    continue
+                try:
+                    extracted = archive.extractfile(member)
+                    if extracted is None:
+                        continue
+                    with extracted:
+                        text = extracted.read(MAX_SOURCE_FILE_BYTES).decode("utf-8", errors="ignore")
+                except Exception:
+                    continue
+                if text:
+                    yield script, extension, text
+
+
+_BRACE_BODY_EXTENSIONS = {".cs", ".h", ".hpp", ".cpp", ".cc", ".cxx", ".target.cs", ".build.cs"}
+_INDENT_BODY_EXTENSIONS = {".gd", ".gdscript"}
+
+
+def _entry_method_name(entry: Dict[str, Any]) -> str:
+    tail = entry["imp"].rsplit(".", 1)[-1]
+    return tail[:-2] if tail.endswith("()") else tail
+
+
+def _body_anchor_index(entry: Dict[str, Any]) -> Optional[int]:
+    method_name = _entry_method_name(entry)
+    if not method_name:
+        return None
+    for index, pattern in enumerate(entry["regexes"]):
+        if method_name in pattern:
+            return index
+    return None
+
+
+def _compile_engine_rules() -> Tuple[
+    Dict[str, Dict[str, List[Tuple[Dict[str, Any], List[re.Pattern[str]], Optional[int]]]]],
+    Dict[str, Dict[str, List[re.Pattern[str]]]],
+]:
+    signatures_by_engine: Dict[str, Dict[str, List[Tuple[Dict[str, Any], List[re.Pattern[str]], Optional[int]]]]] = {}
+    for entry in imp_catalog():
+        engine = entry["engine"]
+        compiled = [re.compile(pattern, re.MULTILINE) for pattern in entry["regexes"]]
+        anchor_index = _body_anchor_index(entry)
+        ext_map = signatures_by_engine.setdefault(engine, {})
+        for extension in entry["file_extensions"]:
+            ext_map.setdefault(extension.lower(), []).append((entry, compiled, anchor_index))
+
+    capabilities_by_engine: Dict[str, Dict[str, List[re.Pattern[str]]]] = {
+        engine: {
+            capability: [re.compile(pattern, re.MULTILINE) for pattern in patterns]
+            for capability, patterns in caps.items()
+        }
+        for engine, caps in CAPABILITY_PATTERNS.items()
+    }
+    return signatures_by_engine, capabilities_by_engine
+
+
+def _find_matching_brace(text: str, open_index: int) -> int:
+    depth = 0
+    index = open_index
+    in_string: Optional[str] = None
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if in_string:
+            if char == "\\":
+                index += 2
                 continue
-            evidence_files = sorted({p for ps in r.imp_hits.values() for p in ps})
-            suspicious_in_imp_files = sorted({p for p in evidence_files if p in r.suspicious_files})
-            if not suspicious_in_imp_files:
+            if char == in_string:
+                in_string = None
+            index += 1
+            continue
+        if char in "\"'":
+            in_string = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return -1
+
+
+def _enclosing_brace_span(text: str, pos: int) -> Optional[Tuple[int, int]]:
+    depth = 0
+    index = pos - 1
+    open_index = -1
+    while index >= 0:
+        char = text[index]
+        if char == "}":
+            depth += 1
+        elif char == "{":
+            if depth == 0:
+                open_index = index
+                break
+            depth -= 1
+        index -= 1
+    if open_index < 0:
+        return None
+    close_index = _find_matching_brace(text, open_index)
+    if close_index < 0:
+        return None
+    return open_index, close_index + 1
+
+
+def _brace_body_span(text: str, match_end: int) -> Optional[Tuple[int, int]]:
+    window_end = min(len(text), match_end + 500)
+    window = text[match_end:window_end]
+    brace_pos = window.find("{")
+    semicolon_pos = window.find(";")
+    if brace_pos != -1 and (semicolon_pos == -1 or brace_pos < semicolon_pos):
+        open_index = match_end + brace_pos
+        close_index = _find_matching_brace(text, open_index)
+        if close_index != -1:
+            return open_index, close_index + 1
+    return _enclosing_brace_span(text, match_end)
+
+
+def _gdscript_body_span(text: str, match_start: int) -> Tuple[int, int]:
+    line_start = text.rfind("\n", 0, match_start) + 1
+    header_prefix = text[line_start:match_start]
+    indent = len(header_prefix) - len(header_prefix.lstrip())
+    header_line_end = text.find("\n", match_start)
+    if header_line_end == -1:
+        return line_start, len(text)
+    pos = header_line_end + 1
+    length = len(text)
+    while pos <= length:
+        line_end = text.find("\n", pos)
+        at_eof = line_end == -1
+        if at_eof:
+            line_end = length
+        line = text[pos:line_end]
+        stripped = line.strip()
+        if stripped:
+            line_indent = len(line) - len(line.lstrip())
+            if line_indent <= indent:
+                return line_start, pos
+        if at_eof:
+            return line_start, length
+        pos = line_end + 1
+    return line_start, length
+
+
+_ENGINE_SOURCE_ROOTS = {
+    "ue5": ("Engine/Source/", "Engine/Plugins/", "Engine/Build/"),
+}
+
+
+def _is_engine_source_script(engine: str, script: str) -> bool:
+    roots = _ENGINE_SOURCE_ROOTS.get(engine)
+    if not roots:
+        return False
+    normalized = script.replace("\\", "/")
+    return any(normalized == root.rstrip("/") or normalized.startswith(root) or f"/{root}" in normalized for root in roots)
+
+
+def _capability_scope_span(extension: str, text: str, anchor_match: Optional["re.Match[str]"]) -> Optional[Tuple[int, int]]:
+    if anchor_match is None:
+        return None
+    if extension in _INDENT_BODY_EXTENSIONS:
+        return _gdscript_body_span(text, anchor_match.start())
+    if extension in _BRACE_BODY_EXTENSIONS:
+        return _brace_body_span(text, anchor_match.end())
+    return None
+
+
+def _impguard_package_evidence(
+    row: Dict[str, str],
+    cache_dir: Path,
+    github_token: Optional[str],
+    signatures_by_engine: Dict[str, Dict[str, List[Tuple[Dict[str, Any], List[re.Pattern[str]], Optional[int]]]]],
+    capabilities_by_engine: Dict[str, Dict[str, List[re.Pattern[str]]]],
+) -> Tuple[List[Dict[str, str]], str]:
+    try:
+        archive_path = _download_candidate_archive(row, cache_dir, github_token)
+        engine = (row.get("engine") or "").strip()
+        signatures_by_ext = signatures_by_engine.get(engine, {})
+        if not signatures_by_ext:
+            return [], ""
+        capability_regexes = capabilities_by_engine.get(engine, {})
+        allowed_extensions = set(signatures_by_ext.keys())
+
+        evidence = set()
+        for script, extension, text in _iter_matching_archive_texts(archive_path, allowed_extensions):
+            if _is_engine_source_script(engine, script):
                 continue
-            w.writerow({
-                "engine": r.pkg.engine,
-                "pkg_id": r.pkg.pkg_id,
-                "name": r.pkg.name,
-                "source_url": r.pkg.source_url,
-                "imps": ";".join(imps),
-                "suspicious_files": ";".join(suspicious_in_imp_files),
-                "popularity_json": json.dumps(r.pkg.popularity, ensure_ascii=False),
-            })
+            for entry, compiled, anchor_index in signatures_by_ext[extension]:
+                if any(value not in text for value in entry["required_all"]):
+                    continue
+                if entry["required_any"] and not any(value in text for value in entry["required_any"]):
+                    continue
+                match_results = [pattern.search(text) for pattern in compiled]
+                is_matched = [result is not None for result in match_results]
+                if not (all(is_matched) if entry["regex_mode"] == "all" else any(is_matched)):
+                    continue
+                anchor_match = match_results[anchor_index] if anchor_index is not None else None
+                span = _capability_scope_span(extension, text, anchor_match)
+                if span is None:
+                    continue
+                scoped_text = text[span[0]:span[1]]
+                for capability, patterns in capability_regexes.items():
+                    if any(pattern.search(scoped_text) for pattern in patterns):
+                        evidence.add((script, entry["imp"], capability))
+        pkg_name = (row.get("full_name") or row.get("pkg_id") or row.get("name") or "").strip()
+        pkg_url = (row.get("html_url") or row.get("source_url") or "").strip()
+        rows = [{
+            "engine": engine,
+            "full_name": pkg_name,
+            "html_url": pkg_url,
+            "script": script,
+            "matched_override": imp,
+            "capability_class": capability,
+            "git_tree_sha": row.get("git_tree_sha", ""),
+        } for script, imp, capability in sorted(evidence)]
+        return rows, ""
+    except Exception as error:
+        return [], str(error)
 
-    print("\nWrote outputs:")
-    print(f"  - {packages_csv}")
-    print(f"  - {freq_csv}")
-    print(f"  - {sus_csv}")
+
+def _load_package_rows(packages_path: Path) -> List[Dict[str, str]]:
+    if packages_path.suffix.lower() != ".numbers":
+        with packages_path.open("r", newline="", encoding="utf-8-sig") as stream:
+            return list(csv.DictReader(stream))
+
+    try:
+        from numbers_parser import Document
+    except ImportError as error:
+        raise ValueError("Reading .numbers workbooks requires numbers-parser. Install it with: .venv/bin/python -m pip install numbers-parser") from error
+
+    document = Document(str(packages_path))
+    for sheet in document.sheets:
+        for table in sheet.tables:
+            values = table.rows(values_only=True)
+            if not values:
+                continue
+            headers = [str(value).strip() if value is not None else "" for value in values[0]]
+            if not {"engine", "source_url", "download_url"}.issubset(set(headers)):
+                continue
+            packages: List[Dict[str, str]] = []
+            for values_row in values[1:]:
+                row = {
+                    header: "" if index >= len(values_row) or values_row[index] is None else str(values_row[index])
+                    for index, header in enumerate(headers)
+                    if header
+                }
+                if any(value.strip() for value in row.values()):
+                    packages.append(row)
+            return packages
+    raise ValueError(f"No Numbers table with engine, source_url, and download_url columns found in: {packages_path}")
 
 
-# -----------------------
-# Main
-# -----------------------
+def run_impguard(
+    packages_path: Path,
+    cache_dir: Path,
+    github_token: Optional[str],
+    workers: int = 8,
+    engine_filter: Optional[str] = None,
+) -> Tuple[List[Dict[str, str]], int, int]:
+    packages = _load_package_rows(packages_path)
+    if engine_filter:
+        target = engine_filter.strip().lower()
+        packages = [row for row in packages if (row.get("engine") or "").strip().lower() == target]
+    if not packages:
+        raise ValueError(f"No packages to scan in: {packages_path}")
+
+    signatures_by_engine, capabilities_by_engine = _compile_engine_rules()
+    evidence_rows: List[Dict[str, str]] = []
+    scan_errors = 0
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+        futures = [
+            executor.submit(
+                _impguard_package_evidence,
+                row,
+                cache_dir,
+                github_token,
+                signatures_by_engine,
+                capabilities_by_engine,
+            )
+            for row in packages
+        ]
+        for future in tqdm(as_completed(futures), total=len(futures), desc="IMPGuard", unit="pkg"):
+            package_rows, error = future.result()
+            if error:
+                scan_errors += 1
+            evidence_rows.extend(package_rows)
+
+    return evidence_rows, len(packages), scan_errors
+
+
+def find_latest_packages_csv(directory: Path) -> Path:
+    candidates = (
+        list(directory.glob("packages_scanned*.csv"))
+        + list(directory.glob("package_scanned*.csv"))
+        + list(Path.cwd().glob("packages_scanned*.csv"))
+        + list(Path.cwd().glob("package_scanned*.csv"))
+    )
+    candidates = sorted(set(candidates), key=lambda path: path.stat().st_mtime, reverse=True)
+    fallback = None
+    for candidate in candidates:
+        try:
+            with candidate.open("r", newline="", encoding="utf-8-sig") as stream:
+                fields = set(next(csv.reader(stream), []))
+            if {"full_name", "git_tree_sha", "default_branch"}.issubset(fields):
+                return candidate
+            if fields and fallback is None:
+                fallback = candidate
+        except OSError:
+            continue
+    if fallback is not None:
+        return fallback
+    raise FileNotFoundError(f"No packages_scanned.csv was found in {directory}")
+
+
+def find_next_evidence_csv(directory: Path) -> Path:
+    index = 1
+    while True:
+        candidate = directory / f"impguard_evidence_{index}.csv"
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def write_evidence_csv(evidence_rows: List[Dict[str, str]], output_path: Path) -> None:
+    fieldnames = ["engine", "full_name", "html_url", "script", "matched_override", "capability_class", "git_tree_sha"]
+    with output_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in evidence_rows:
+            writer.writerow({field: row.get(field, "") for field in fieldnames})
+
+
+def print_impguard_results(evidence_rows: List[Dict[str, str]], total_scanned: int, scan_errors: int) -> None:
+    grouped: Dict[Tuple[str, str, str], Dict[Tuple[str, str], List[str]]] = {}
+    for row in evidence_rows:
+        pkg_key = (row["engine"], row["full_name"], row["html_url"])
+        hit_key = (row["script"], row["matched_override"])
+        caps = grouped.setdefault(pkg_key, {}).setdefault(hit_key, [])
+        if row["capability_class"] not in caps:
+            caps.append(row["capability_class"])
+
+    sorted_pkgs = sorted(grouped.keys(), key=lambda item: (item[0], item[1].lower()))
+
+    if not sorted_pkgs:
+        print("\nNo flagged packages found.", flush=True)
+        return
+
+    print("\nFlagged packages:", flush=True)
+    for pkg_key in sorted_pkgs:
+        engine, pkg_name, pkg_url = pkg_key
+        header = f"[{engine}] {pkg_name}"
+        if pkg_url:
+            header += f" | {pkg_url}"
+        print(header, flush=True)
+        for (script, matched_override), caps in sorted(grouped[pkg_key].items()):
+            print(f"   - {script} | {matched_override} | {', '.join(sorted(caps))}", flush=True)
+
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--unity", type=int, default=1000, help="Number of Unity (OpenUPM) packages to scan (default 1000)")
-    ap.add_argument("--ue", type=int, default=1000, help="Number of UE5 (GitHub .uplugin repos) packages to scan (default 1000)")
-    ap.add_argument("--godot", type=int, default=1000, help="Number of Godot Asset Library packages to scan (default 1000)")
-    ap.add_argument("--out", type=str, default="outputs", help="Output directory (default: outputs)")
-    ap.add_argument("--workers", type=int, default=8, help="Parallel workers (default 8)")
-    ap.add_argument("--cache", type=str, default=".cache_archives", help="Archive cache directory")
-    ap.add_argument("--work", type=str, default=".work_extract", help="Extraction work directory (temporary)")
-    ap.add_argument("--github-token", type=str, default=os.environ.get("GITHUB_TOKEN",""), help="GitHub token (or set env GITHUB_TOKEN)")
+    ap = argparse.ArgumentParser(description="Run IMPGuard static analysis on packages from CSV or Apple Numbers input.")
+    ap.add_argument(
+        "--packages-in",
+        type=str,
+        default="",
+        help="Input package CSV or Apple Numbers workbook for IMPGuard; defaults to the newest packages_scanned*.csv",
+    )
+    ap.add_argument(
+        "--cache",
+        "--validation-cache",
+        dest="cache",
+        type=str,
+        default=str(Path(__file__).resolve().parent / ".cache_validation"),
+        help="Cache directory for downloaded package archives",
+    )
+    ap.add_argument(
+        "--workers",
+        "--impguard-workers",
+        dest="workers",
+        type=int,
+        default=8,
+        help="Parallel workers for IMPGuard scanning (default: 8)",
+    )
+    ap.add_argument(
+        "--engine",
+        type=str,
+        default="",
+        help="Optional engine filter (unity, ue5, or godot)",
+    )
+    ap.add_argument(
+        "--github-token",
+        type=str,
+        default=os.environ.get("GITHUB_TOKEN", ""),
+        help="GitHub token (or set env GITHUB_TOKEN)",
+    )
     args = ap.parse_args()
 
-    out_dir = Path(args.out).resolve()
-    cache_dir = Path(args.cache).resolve()
-    work_dir = Path(args.work).resolve()
-
     github_token = args.github_token.strip() or None
-
-    # Collect package lists
-    print("Collecting package lists...")
     try:
-        unity_pkgs = collect_openupm_unity(args.unity) if args.unity > 0 else []
-    except Exception as e:
-        unity_pkgs = []
-        print(f"WARNING: Unity package collection failed; continuing without Unity packages. ({e})", file=sys.stderr)
+        packages_input = (
+            Path(args.packages_in).resolve()
+            if args.packages_in
+            else find_latest_packages_csv(Path(__file__).resolve().parent)
+        )
+        print(f"IMPGuard started using {packages_input}", flush=True)
+        evidence_rows, total_scanned, scan_errors = run_impguard(
+            packages_input,
+            Path(args.cache).resolve(),
+            github_token,
+            max(1, args.workers),
+            engine_filter=args.engine.strip() or None,
+        )
+    except Exception as error:
+        print(f"ERROR: IMPGuard analysis failed: {error}", file=sys.stderr)
+        return 2
 
-    try:
-        godot_pkgs = collect_godot_asset_library(args.godot) if args.godot > 0 else []
-    except Exception as e:
-        godot_pkgs = []
-        print(f"WARNING: Godot package collection failed; continuing without Godot packages. ({e})", file=sys.stderr)
-
-    try:
-        ue_pkgs = collect_ue5_github_uplugin(args.ue, github_token) if args.ue > 0 else []
-    except Exception as e:
-        ue_pkgs = []
-        print(f"WARNING: UE5 package collection failed; continuing without UE5 packages. ({e})", file=sys.stderr)
-
-    all_pkgs = unity_pkgs + ue_pkgs + godot_pkgs
-    print(f"  Unity packages: {len(unity_pkgs)}")
-    print(f"  UE5 packages:   {len(ue_pkgs)}")
-    print(f"  Godot packages: {len(godot_pkgs)}")
-    print(f"  TOTAL:          {len(all_pkgs)}")
-
-    results: List[ScanResult] = []
-    if not all_pkgs:
-        print("No packages to scan. Exiting.")
-        return 0
-
-    # Scan packages (parallel)
-    print("\nScanning packages (this can take a while for 3000+ archives)...")
-    _safe_mkdir(cache_dir)
-    _safe_mkdir(work_dir)
-
-    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-        futs = [ex.submit(scan_package, p, cache_dir, work_dir, github_token) for p in all_pkgs]
-        for fut in tqdm(as_completed(futs), total=len(futs)):
-            try:
-                results.append(fut.result())
-            except Exception as e:
-                # should be rare because scan_package catches most errors
-                print(f"ERROR: worker crashed: {e}", file=sys.stderr)
-
-    write_outputs(results, out_dir)
-
-    # cleanup work dir (optional)
-    try:
-        shutil.rmtree(work_dir, ignore_errors=True)
-    except Exception:
-        pass
-
+    print_impguard_results(evidence_rows, total_scanned, scan_errors)
+    output_csv = find_next_evidence_csv(Path(__file__).resolve().parent)
+    write_evidence_csv(evidence_rows, output_csv)
+    print(f"\nWrote {len(evidence_rows)} evidence rows to {output_csv}", flush=True)
     return 0
 
 
