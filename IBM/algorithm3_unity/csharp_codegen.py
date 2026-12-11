@@ -11,6 +11,46 @@ from __future__ import annotations
 
 from signatures import ASSET_POSTPROCESSOR_METHODS, BUILD_INTERFACE_METHODS
 
+_SETUP_METHODS = {
+    "OnPreprocessSprites": ("OnPreprocessTexture", [
+        "var ti = (TextureImporter)assetImporter;",
+        "ti.textureType = TextureImporterType.Sprite;",
+        "ti.spriteImportMode = SpriteImportMode.Single;",
+    ]),
+    "OnPostprocessSprites": ("OnPreprocessTexture", [
+        "var ti = (TextureImporter)assetImporter;",
+        "ti.textureType = TextureImporterType.Sprite;",
+        "ti.spriteImportMode = SpriteImportMode.Single;",
+    ]),
+    "OnPostprocessCubemap": ("OnPreprocessTexture", [
+        "var ti = (TextureImporter)assetImporter;",
+        "ti.textureShape = TextureImporterShape.TextureCube;",
+        "ti.generateCubemap = TextureImporterGenerateCubemap.Spheremap;",
+    ]),
+    "OnPostprocessMaterial": ("OnPreprocessModel", [
+        "var mi = (ModelImporter)assetImporter;",
+        "mi.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;",
+    ]),
+    "OnPostprocessTexture2DArray": ("OnPreprocessTexture", [
+        "var ti = (TextureImporter)assetImporter;",
+        "var settings = new TextureImporterSettings();",
+        "ti.ReadTextureSettings(settings);",
+        "settings.textureShape = TextureImporterShape.Texture2DArray;",
+        "settings.flipbookColumns = 2;",
+        "settings.flipbookRows = 1;",
+        "ti.SetTextureSettings(settings);",
+    ]),
+    "OnPostprocessTexture3D": ("OnPreprocessTexture", [
+        "var ti = (TextureImporter)assetImporter;",
+        "var settings = new TextureImporterSettings();",
+        "ti.ReadTextureSettings(settings);",
+        "settings.textureShape = TextureImporterShape.Texture3D;",
+        "settings.flipbookColumns = 2;",
+        "settings.flipbookRows = 1;",
+        "ti.SetTextureSettings(settings);",
+    ]),
+}
+
 
 def _params_str(params) -> str:
     return ", ".join(f"{ptype} {name}" for name, ptype in params)
@@ -22,7 +62,7 @@ def _probe_write(sentinel_path: str, probe_text: str = "Hello World") -> str:
     return f'System.IO.File.WriteAllText(@"{escaped}", "{escaped_probe}");'
 
 
-def render_asset_postprocessor(method_name: str, sentinel_path: str, class_name: str = "ProbePostprocessor") -> str:
+def render_asset_postprocessor(method_name: str, sentinel_path: str, class_name: str = "ProbePostprocessor", fixture_name: str = "") -> str:
     params, kind, _asset_kind = ASSET_POSTPROCESSOR_METHODS[method_name]
     static_kw = "static " if kind == "static_void" else ""
     if kind == "instance_return_material":
@@ -45,7 +85,18 @@ def render_asset_postprocessor(method_name: str, sentinel_path: str, class_name:
     ]
     if return_stmt:
         lines.append(f"\t\t{return_stmt}")
-    lines += ["\t}", "}", ""]
+    lines += ["\t}"]
+
+    setup_entry = _SETUP_METHODS.get(method_name)
+    if setup_entry:
+        setup_method, setup_body = setup_entry
+        lines += ["", f"\tvoid {setup_method}()", "\t{"]
+        if fixture_name:
+            lines += [f'\t\tif (!assetPath.EndsWith("{fixture_name}")) return;']
+        lines += [f"\t\t{line}" for line in setup_body]
+        lines += ["\t}"]
+
+    lines += ["}", ""]
     return "\n".join(lines)
 
 

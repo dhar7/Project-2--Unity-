@@ -11,7 +11,7 @@ public class ProbeModule : ModuleRules
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {
-			"UnrealEd", "AssetTools", "EditorSubsystem", "Projects",
+			"UnrealEd", "AssetTools", "EditorSubsystem", "Projects", "InterchangeEngine",
 		});
 	}
 }

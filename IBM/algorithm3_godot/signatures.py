@@ -105,11 +105,7 @@ EDITOR_EXPORT_PLATFORM_EXTENSION: MethodTable = {
     "_get_binary_extensions": ([("preset", "EditorExportPreset")], 'return PackedStringArray(["bin"])'),
     "_export_project": (
         [("preset", "EditorExportPreset"), ("debug", "bool"), ("path", "String"), ("flags", "int")],
-        # Each \n-separated line here is indented RELATIVE to the function body -- the
-        # codegen (gdscript_codegen.render_class) adds exactly one function-body-level tab to
-        # every line already, so a line nested inside "if f:" below needs its OWN one extra
-        # tab, and "return OK" (a sibling of "if", always runs) needs none.
-        'var f = FileAccess.open(path, FileAccess.WRITE)\nif f:\n\tf.store_string("probe-export")\nreturn OK',
+        "return save_pack(preset, debug, path).result",
     ),
     "_export_pack": ([("preset", "EditorExportPreset"), ("debug", "bool"), ("path", "String"), ("flags", "int")], "return OK"),
     "_export_zip": ([("preset", "EditorExportPreset"), ("debug", "bool"), ("path", "String"), ("flags", "int")], "return OK"),
@@ -125,9 +121,9 @@ EDITOR_EXPORT_PLUGIN: MethodTable = {
     "_export_begin": ([("features", "PackedStringArray"), ("is_debug", "bool"), ("path", "String"), ("flags", "int")], "pass"),
     "_export_end": ([], "pass"),
     "_end_generate_apple_embedded_project": ([("path", "String"), ("will_build_archive", "bool")], "pass"),
-    "_begin_customize_resources": ([("platform", "EditorExportPlatform"), ("features", "PackedStringArray")], "return false"),
+    "_begin_customize_resources": ([("platform", "EditorExportPlatform"), ("features", "PackedStringArray")], "return true"),
     "_customize_resource": ([("resource", "Resource"), ("path", "String")], "return null"),
-    "_begin_customize_scenes": ([("platform", "EditorExportPlatform"), ("features", "PackedStringArray")], "return false"),
+    "_begin_customize_scenes": ([("platform", "EditorExportPlatform"), ("features", "PackedStringArray")], "return true"),
     "_customize_scene": ([("scene", "Node"), ("path", "String")], "return null"),
     "_get_customization_configuration_hash": ([], "return 0"),
     "_end_customize_scenes": ([], "pass"),

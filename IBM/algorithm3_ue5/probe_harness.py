@@ -156,12 +156,15 @@ def trigger_pipeline_import_delegates(project: Path) -> Dict[str, ProbeResult]:
         }
 
     fixture_src = FIXTURES / "probe_texture.png"
+    mesh_fixture_src = FIXTURES / "probe_mesh.fbx"
     import os
     env = dict(os.environ)
     for sig, env_var in IMPORT_DELEGATE_ENV_VARS.items():
         env[env_var] = str(sentinels[sig])
     env["ALG3_IMPORT_SOURCE_PATH"] = str(fixture_src)
     env["ALG3_IMPORT_DEST_PATH"] = "/Game/ProbeImported"
+    env["ALG3_IMPORT_MESH_PATH"] = str(mesh_fixture_src)
+    env["ALG3_IMPORT_MESH_DEST_PATH"] = "/Game/ProbeImportedMesh"
 
     log_file = project / "run.log"
     run_cmd = [

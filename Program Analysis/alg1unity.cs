@@ -106,6 +106,38 @@ public sealed class Alg1Unity : AssetPostprocessor, IPreprocessBuildWithReport, 
 
     private void OnPreprocessTexture()
     {
+        if (assetPath.Contains("probe_sprite"))
+        {
+            var spriteImporter = (TextureImporter)assetImporter;
+            spriteImporter.textureType = TextureImporterType.Sprite;
+            spriteImporter.spriteImportMode = SpriteImportMode.Single;
+        }
+        else if (assetPath.Contains("probe_cubemap"))
+        {
+            var cubemapImporter = (TextureImporter)assetImporter;
+            cubemapImporter.textureShape = TextureImporterShape.TextureCube;
+            cubemapImporter.generateCubemap = TextureImporterGenerateCubemap.Spheremap;
+        }
+        else if (assetPath.Contains("probe_texture_array"))
+        {
+            var arraySettings = new TextureImporterSettings();
+            var arrayImporter = (TextureImporter)assetImporter;
+            arrayImporter.ReadTextureSettings(arraySettings);
+            arraySettings.textureShape = TextureImporterShape.Texture2DArray;
+            arraySettings.flipbookColumns = 2;
+            arraySettings.flipbookRows = 1;
+            arrayImporter.SetTextureSettings(arraySettings);
+        }
+        else if (assetPath.Contains("probe_texture_volume"))
+        {
+            var volumeSettings = new TextureImporterSettings();
+            var volumeImporter = (TextureImporter)assetImporter;
+            volumeImporter.ReadTextureSettings(volumeSettings);
+            volumeSettings.textureShape = TextureImporterShape.Texture3D;
+            volumeSettings.flipbookColumns = 2;
+            volumeSettings.flipbookRows = 1;
+            volumeImporter.SetTextureSettings(volumeSettings);
+        }
         Extract("AssetPostprocessor.OnPreprocessTexture", ExecutionContext.Import);
     }
 
@@ -116,6 +148,11 @@ public sealed class Alg1Unity : AssetPostprocessor, IPreprocessBuildWithReport, 
 
     private void OnPreprocessModel()
     {
+        if (assetPath.Contains("probe_model_legacy"))
+        {
+            var legacyImporter = (ModelImporter)assetImporter;
+            legacyImporter.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+        }
         Extract("AssetPostprocessor.OnPreprocessModel", ExecutionContext.Import);
     }
 
@@ -192,22 +229,22 @@ public sealed class Alg1Unity : AssetPostprocessor, IPreprocessBuildWithReport, 
         Extract("AssetPostprocessor.OnPreprocessSpeedTree", ExecutionContext.Import);
     }
 
-    private void OnPostprocessTexture2DArray(Texture2DArray texture, Texture2D[] sourceTextures)
+    private void OnPostprocessTexture2DArray(Texture2DArray texture)
     {
         Extract("AssetPostprocessor.OnPostprocessTexture2DArray", ExecutionContext.Import);
     }
 
-    private void OnPostprocessTexture3D(Texture3D texture, Texture2D[] sourceTextures)
+    private void OnPostprocessTexture3D(Texture3D texture)
     {
         Extract("AssetPostprocessor.OnPostprocessTexture3D", ExecutionContext.Import);
     }
 
-    private void OnPreprocessCameraDescription(ModelImporter importer, Camera camera, AnimationClip[] clipAnimations)
+    private void OnPreprocessCameraDescription(CameraDescription description, Camera camera, AnimationClip[] clipAnimations)
     {
         Extract("AssetPostprocessor.OnPreprocessCameraDescription", ExecutionContext.Import);
     }
 
-    private void OnPreprocessLightDescription(ModelImporter importer, Light light, AnimationClip[] clipAnimations)
+    private void OnPreprocessLightDescription(LightDescription description, Light light, AnimationClip[] clipAnimations)
     {
         Extract("AssetPostprocessor.OnPreprocessLightDescription", ExecutionContext.Import);
     }

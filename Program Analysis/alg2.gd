@@ -50,22 +50,14 @@ func recover_callbacks(root_path: String) -> PackedStringArray:
 	# overridable (candidate) AND that the engine itself invokes it somewhere in the
 	# scanned source (trace). There is no allow-list of already-known IMP names here --
 	# the recovered set is whatever the structural evidence actually supports.
-	#
-	# A third condition scopes the result to the editor import/export pipeline rather
-	# than every virtual method in the whole engine (e.g. Node._ready(), Object::
-	# _get_property_list(), ...): the declaring class must itself be, or must
-	# structurally inherit from, one of Godot's editor extension-point base classes
-	# (EditorImportPlugin, EditorExportPlugin, EditorExportPlatformExtension, ...).
-	# That family is recognized by Godot's own naming convention -- "Editor...Plugin" /
-	# "Editor...Extension" / "Editor...Importer" -- not by a hardcoded list of specific
-	# class names, so a package's custom subclass of any of these is in scope too.
+	var registration_roots = _find_plugin_registration_roots(normalized_sources)
 	var scope_cache: Dictionary = {}
 	var recovered: Dictionary = {}
 	for method in call_sites:
 		if not virtual_classes_by_method.has(method):
 			continue
 		for owner_class in virtual_classes_by_method[method]:
-			if not _class_is_editor_extension_scoped(owner_class, class_bases, scope_cache):
+			if not _class_is_editor_extension_scoped(owner_class, class_bases, registration_roots, scope_cache):
 				continue
 			var signature = _normalize_signature(owner_class, method)
 			recovered[signature] = true
@@ -199,31 +191,40 @@ func _extract_virtual_methods(source: String, output: Dictionary, class_bases: D
 			if owner_class not in output[method]:
 				output[method].append(owner_class)
 
-# Godot's own naming convention for editor extension-point base classes: the engine
-# consistently names them "Editor...Plugin" (EditorImportPlugin, EditorExportPlugin,
-# EditorScenePostImportPlugin, ...), "Editor...Extension" (EditorExportPlatformExtension),
-# or "Editor...Importer" (EditorSceneFormatImporter). This checks the convention, not a
-# fixed list of specific class names.
-func _is_editor_extension_class(cls_name: String) -> bool:
-	if not cls_name.begins_with("Editor"):
-		return false
-	return cls_name.ends_with("Plugin") or cls_name.ends_with("Extension") or cls_name.ends_with("Importer")
+func _find_plugin_registration_roots(normalized_sources: Dictionary) -> Dictionary:
+	var class_regex = RegEx.new()
+	if class_regex.compile("\\bclass\\s+EditorPlugin\\s*(:[^;{}]*)?\\{") != OK:
+		return {}
+	var method_regex = RegEx.new()
+	if method_regex.compile("\\badd_[a-zA-Z0-9_]*(?:import|export)[a-zA-Z0-9_]*\\s*\\(\\s*const\\s+Ref<([A-Za-z_][A-Za-z0-9_]*)>") != OK:
+		return {}
+	var roots: Dictionary = {}
+	for path in normalized_sources:
+		var source: String = normalized_sources[path]
+		var class_match = class_regex.search(source)
+		if class_match == null:
+			continue
+		var opening = class_match.get_end() - 1
+		var closing = _find_matching_brace(source, opening)
+		if closing < 0:
+			continue
+		var body = source.substr(opening + 1, closing - opening - 1)
+		for match in method_regex.search_all(body):
+			roots[match.get_string(1)] = true
+	return roots
 
-# A class is in scope if it matches the naming convention itself, or if it (transitively)
-# inherits from a class that does -- discovered from the class_bases graph built while
-# scanning source, not asserted in advance.
-func _class_is_editor_extension_scoped(cls_name: String, class_bases: Dictionary, cache: Dictionary, visiting: Dictionary = {}) -> bool:
+func _class_is_editor_extension_scoped(cls_name: String, class_bases: Dictionary, roots: Dictionary, cache: Dictionary, visiting: Dictionary = {}) -> bool:
 	if cache.has(cls_name):
 		return cache[cls_name]
 	if visiting.has(cls_name):
-		return false # inheritance cycle guard
-	if _is_editor_extension_class(cls_name):
+		return false
+	if roots.has(cls_name):
 		cache[cls_name] = true
 		return true
 	visiting[cls_name] = true
 	var in_scope = false
 	for base_class in class_bases.get(cls_name, []):
-		if _class_is_editor_extension_scoped(base_class, class_bases, cache, visiting):
+		if _class_is_editor_extension_scoped(base_class, class_bases, roots, cache, visiting):
 			in_scope = true
 			break
 	visiting.erase(cls_name)

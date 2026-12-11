@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <created>2026-01-01T00:00:00</created>
+    <modified>2026-01-01T00:00:00</modified>
+    <up_axis>Y_UP</up_axis>
+  </asset>
+  <library_cameras>
+    <camera id="probe_camera" name="probe_camera">
+      <optics>
+        <technique_common>
+          <perspective>
+            <yfov>40</yfov>
+            <aspect_ratio>1.5</aspect_ratio>
+            <znear>0.1</znear>
+            <zfar>1000</zfar>
+          </perspective>
+        </technique_common>
+      </optics>
+    </camera>
+  </library_cameras>
+  <library_lights>
+    <light id="probe_light" name="probe_light">
+      <technique_common>
+        <point>
+          <color>1 1 1</color>
+          <constant_attenuation>1</constant_attenuation>
+        </point>
+      </technique_common>
+    </light>
+  </library_lights>
+  <library_geometries>
+    <geometry id="probe_mesh" name="probe_mesh">
+      <mesh>
+        <source id="probe_mesh-positions">
+          <float_array id="probe_mesh-positions-array" count="9">0 0 0 1 0 0 0 1 0</float_array>
+          <technique_common>
+            <accessor source="#probe_mesh-positions-array" count="3" stride="3">
+              <param name="X" type="float"/>
+              <param name="Y" type="float"/>
+              <param name="Z" type="float"/>
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="probe_mesh-vertices">
+          <input semantic="POSITION" source="#probe_mesh-positions"/>
+        </vertices>
+        <triangles count="1">
+          <input semantic="VERTEX" source="#probe_mesh-vertices" offset="0"/>
+          <p>0 1 2</p>
+        </triangles>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_animations>
+    <animation id="probe_anim">
+      <source id="probe_anim-input">
+        <float_array id="probe_anim-input-array" count="2">0 1</float_array>
+        <technique_common>
+          <accessor source="#probe_anim-input-array" count="2" stride="1">
+            <param name="TIME" type="float"/>
+          </accessor>
+        </technique_common>
+      </source>
+      <source id="probe_anim-output">
+        <float_array id="probe_anim-output-array" count="2">0 1</float_array>
+        <technique_common>
+          <accessor source="#probe_anim-output-array" count="2" stride="1">
+            <param name="X" type="float"/>
+          </accessor>
+        </technique_common>
+      </source>
+      <source id="probe_anim-interp">
+        <Name_array id="probe_anim-interp-array" count="2">LINEAR LINEAR</Name_array>
+        <technique_common>
+          <accessor source="#probe_anim-interp-array" count="2" stride="1">
+            <param name="INTERPOLATION" type="name"/>
+          </accessor>
+        </technique_common>
+      </source>
+      <sampler id="probe_anim-sampler">
+        <input semantic="INPUT" source="#probe_anim-input"/>
+        <input semantic="OUTPUT" source="#probe_anim-output"/>
+        <input semantic="INTERPOLATION" source="#probe_anim-interp"/>
+      </sampler>
+      <channel source="#probe_anim-sampler" target="probe_mesh_node/translate.X"/>
+    </animation>
+  </library_animations>
+  <library_visual_scenes>
+    <visual_scene id="probe_scene" name="probe_scene">
+      <node id="probe_mesh_node" name="probe_mesh_node">
+        <translate sid="translate">0 0 0</translate>
+        <instance_geometry url="#probe_mesh"/>
+      </node>
+      <node id="probe_camera_node" name="probe_camera_node">
+        <instance_camera url="#probe_camera"/>
+      </node>
+      <node id="probe_light_node" name="probe_light_node">
+        <instance_light url="#probe_light"/>
+      </node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene>
+    <instance_visual_scene url="#probe_scene"/>
+  </scene>
+</COLLADA>

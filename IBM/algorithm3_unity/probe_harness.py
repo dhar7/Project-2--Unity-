@@ -36,6 +36,19 @@ ASSET_FIXTURE_FILES = {
     "texture": "probe_texture.png",
     "model": "probe_model.obj",
     "audio": "probe_audio.wav",
+    "sprite": "probe_sprite_texture.png",
+    "cubemap": "probe_cubemap_texture.png",
+    "prefab": "probe_prefab.prefab",
+    "speedtree": "probe_tree.spm",
+    "model_rich": "probe_model_rich.dae",
+    "model_legacy": "probe_model_legacy.obj",
+    "texture_array": "probe_texture_array.png",
+    "texture_volume": "probe_texture_volume.png",
+}
+
+ASSET_FIXTURE_COMPANIONS = {
+    "model": ["probe_model.mtl"],
+    "model_legacy": ["probe_model_legacy.mtl"],
 }
 
 
@@ -97,16 +110,15 @@ def trigger_pipeline_import_asset_postprocessor(candidate: Candidate) -> ProbeRe
     sentinel = project / f"sentinel_{uuid.uuid4().hex}.txt"
     try:
         _write(project / "ProjectSettings/ProjectVersion.txt", _project_version())
-        _write(
-            project / "Assets/Editor/Probe.cs",
-            render_asset_postprocessor(candidate.method_name, str(sentinel)),
-        )
         _, _, asset_kind = ASSET_POSTPROCESSOR_METHODS[candidate.method_name]
         fixture_name = ASSET_FIXTURE_FILES[asset_kind]
+        _write(
+            project / "Assets/Editor/Probe.cs",
+            render_asset_postprocessor(candidate.method_name, str(sentinel), fixture_name=fixture_name),
+        )
         shutil.copyfile(FIXTURES / fixture_name, project / "Assets" / fixture_name)
-        if asset_kind == "model":
-            # The .obj references this companion file for its material (OnPostprocessMaterial).
-            shutil.copyfile(FIXTURES / "probe_model.mtl", project / "Assets" / "probe_model.mtl")
+        for companion_name in ASSET_FIXTURE_COMPANIONS.get(asset_kind, []):
+            shutil.copyfile(FIXTURES / companion_name, project / "Assets" / companion_name)
 
         returncode, output = _run_unity(project, [])
         probe_executed = sentinel.exists()

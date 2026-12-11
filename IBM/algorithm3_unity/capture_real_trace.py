@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ALG1_SOURCE = HERE.parent.parent / "Program Analysis" / "alg1unity.cs"
+ALG1_SCRIPTED_IMPORTER_SOURCE = HERE.parent.parent / "Program Analysis" / "Alg1ScriptedImporterProbe.cs"
 FIXTURES = HERE / "fixtures"
 UNITY_BIN = "/Applications/Unity/Hub/Editor/6000.0.32f1/Unity.app/Contents/MacOS/Unity"
 
@@ -56,6 +57,7 @@ def _base_project(project: Path) -> None:
     _write(project / "ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 6000.0.32f1\nm_EditorVersionWithRevision: 6000.0.32f1 (0000000000)\n")
     (project / "Assets/Editor").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ALG1_SOURCE, project / "Assets/Editor/alg1unity.cs")
+    shutil.copyfile(ALG1_SCRIPTED_IMPORTER_SOURCE, project / "Assets/Editor/Alg1ScriptedImporterProbe.cs")
 
 
 def _parse_confirmed(log_text: str) -> list[str]:
@@ -98,7 +100,13 @@ def main() -> None:
     try:
         if context == "import":
             asset_names = {
-                "rich": ["probe_texture.png", "probe_model.obj", "probe_model.mtl", "probe_audio.wav"],
+                "rich": [
+                    "probe_texture.png", "probe_model.obj", "probe_model.mtl", "probe_audio.wav",
+                    "probe_sprite_texture.png", "probe_cubemap_texture.png", "probe_prefab.prefab",
+                    "probe_tree.spm", "probe_model_rich.dae", "probe_model_legacy.obj",
+                    "probe_model_legacy.mtl", "probe_scripted.alg1probe",
+                    "probe_texture_array.png", "probe_texture_volume.png",
+                ],
                 "texture": ["probe_texture.png"],
             }[variant]
             result = capture_import(project, asset_names)

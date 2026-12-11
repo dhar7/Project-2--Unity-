@@ -33,6 +33,8 @@ def capture_import(project: Path) -> list[str]:
     env["ALG3_TRACE_LOG"] = str(log_path)
     env["ALG3_IMPORT_SOURCE_PATH"] = str(FIXTURES / "probe_texture.png")
     env["ALG3_IMPORT_DEST_PATH"] = "/Game/TraceImported"
+    env["ALG3_IMPORT_MESH_PATH"] = str(FIXTURES / "probe_mesh.fbx")
+    env["ALG3_IMPORT_MESH_DEST_PATH"] = "/Game/TraceImportedMesh"
     run_log = project / "run.log"
     run_cmd = [
         UNREAL_EDITOR_CMD, str(project / "ProbeProj.uproject"),
