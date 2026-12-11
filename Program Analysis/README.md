@@ -1,6 +1,6 @@
 # Program Analysis setup and execution
 
-Run the commands in Sections 4–7 with the terminal’s current directory set to this `Program Analysis` folder. First complete the matching engine installation steps in Sections 1–3; those steps install the required editors, SDKs, and command-line tools before any script is run. Relative paths below are based on the repository layout: `Program Analysis`, `Attack_Database`, and `IMPGuard` are sibling folders. Unity and Unreal callbacks must be copied into their host project’s supported source folders before running.
+
 
 ## 1. Install Unity
 
