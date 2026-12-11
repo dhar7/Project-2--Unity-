@@ -1,6 +1,6 @@
 # Program Analysis setup and execution
 
-Run the commands in Sections 4–7 with the terminal’s current directory set to this `Program Analysis` folder. First complete the matching engine installation steps in Sections 1–3; those steps install the required editors, SDKs, and command-line tools before any script is run. Relative paths below are based on the repository layout: `Program Analysis`, `Attack_Database`, and `IMPGuard` are sibling folders. Unity and Unreal callbacks must be copied into their host project’s supported source folders before running.
+
 
 ## 1. Install Unity
 
@@ -59,7 +59,7 @@ Unity Hub/Editor Linux support and availability depend on the release. Consult t
 
 ## 2. Install Unreal Engine
 
-Epic does not provide a supported cross-platform terminal command that installs the binary Unreal Engine distribution. The source build is available from Epic’s GitHub repository after linking an Epic account to GitHub and accepting Epic’s repository invitation. The source build steps below are terminal driven.
+
 
 ### macOS
 
