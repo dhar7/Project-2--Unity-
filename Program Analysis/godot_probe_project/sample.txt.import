@@ -1,0 +1,14 @@
+[remap]
+
+importer="alg1.extractor"
+type="Resource"
+uid="uid://1n2y2vyxljbd"
+path="res://.godot/imported/sample.txt-997166d7959132fab4b98fb007ae514e.res"
+
+[deps]
+
+source_file="res://sample.txt"
+dest_files=["res://.godot/imported/sample.txt-997166d7959132fab4b98fb007ae514e.res"]
+
+[params]
+

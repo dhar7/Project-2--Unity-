@@ -241,22 +241,22 @@ cp alg1ue.cpp /path/to/MyProject/Source/MyProjectEditor/alg1ue.cpp
 ### macOS
 
 ```sh
-cp alg1godot.gd ../Attack_Database/A11/alg1godot.gd
-godot --headless --editor --path ../Attack_Database/A11 --import
+cp alg1godot.gd godot_probe_project/addons/alg1_extractor/alg1godot.gd
+godot --headless --editor --path godot_probe_project --import
 ```
 
 ### Windows PowerShell
 
 ```powershell
-Copy-Item alg1godot.gd "..\Attack_Database\A11\alg1godot.gd"
-godot --headless --editor --path "..\Attack_Database\A11" --import
+Copy-Item alg1godot.gd "godot_probe_project\addons\alg1_extractor\alg1godot.gd"
+godot --headless --editor --path godot_probe_project --import
 ```
 
 ### Linux
 
 ```sh
-cp alg1godot.gd ../Attack_Database/A11/alg1godot.gd
-godot --headless --editor --path ../Attack_Database/A11 --import
+cp alg1godot.gd godot_probe_project/addons/alg1_extractor/alg1godot.gd
+godot --headless --editor --path godot_probe_project --import
 ```
 
 ## 7. Run alg2.gd
@@ -268,7 +268,7 @@ godot --headless --editor --path ../Attack_Database/A11 --import
 ```sh
 git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git ../../godot-source
 GODOT_SOURCE="$(cd ../.. && pwd)/godot-source"
-godot --headless --path ../Attack_Database/A11 --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
+godot --headless --path godot_probe_project --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
 ```
 
 ### Windows PowerShell
@@ -276,7 +276,7 @@ godot --headless --path ../Attack_Database/A11 --script "$(pwd)/alg2.gd" -- "$GO
 ```powershell
 git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git "..\..\godot-source"
 $godotSource = (Resolve-Path "..\..\godot-source").Path
-godot --headless --path "..\Attack_Database\A11" --script (Join-Path (Get-Location) "alg2.gd") -- $godotSource
+godot --headless --path godot_probe_project --script (Join-Path (Get-Location) "alg2.gd") -- $godotSource
 ```
 
 ### Linux
@@ -284,5 +284,5 @@ godot --headless --path "..\Attack_Database\A11" --script (Join-Path (Get-Locati
 ```sh
 git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git ../../godot-source
 GODOT_SOURCE="$(cd ../.. && pwd)/godot-source"
-godot --headless --path ../Attack_Database/A11 --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
+godot --headless --path godot_probe_project --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
 ```
