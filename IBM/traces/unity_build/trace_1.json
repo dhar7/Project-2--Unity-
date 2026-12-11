@@ -1,0 +1,9 @@
+[
+  "BuildPipeline.OnPreprocessBuild",
+  "BuildPipeline.BuildPlayer()",
+  "Compilation Success",
+  "BuildPipeline.OnProcessScene",
+  "BuildPipeline.OnFilterAssemblies()",
+  "BuildPipeline.OnPostprocessBuild",
+  "Success"
+]

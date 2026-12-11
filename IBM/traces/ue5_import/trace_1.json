@@ -1,0 +1,15 @@
+[
+  "AssetDatabase.Refresh()",
+  "FactoryCanImport()",
+  "FEditorDelegates.OnAssetPreImport",
+  "FEditorDelegates.OnAssetPostImport",
+  "FEditorDelegates.OnAssetReimport",
+  "FEditorDelegates.OnAssetPreImport",
+  "FEditorDelegates.OnAssetPostImport",
+  "FEditorDelegates.OnAssetReimport",
+  "FEditorDelegates.OnAssetPostImport",
+  "FEditorDelegates.OnAssetReimport",
+  "UImportSubsystem.OnAssetPostLODImport()",
+  "UE5.FAssetRegistryModule.AssetCreated() [representative, unlabeled in Figure 2]",
+  "SavePackage()"
+]
