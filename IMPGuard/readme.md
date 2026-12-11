@@ -42,7 +42,20 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe measure.py --packages-in packages_scanned.numbers
 ```
 
-The `.numbers` reader is installed from `requirements.txt`; no manual workbook export is required. IMPGuard reports packages and evidence in the terminal and writes the next available `suspicious_candidates.csv` output file.
+## Optional flags
+
+```sh
+.venv/bin/python measure.py --packages-in packages_scanned.numbers --engine unity --workers 4 --cache .cache_validation --github-token YOUR_TOKEN
+```
+
+```powershell
+.\.venv\Scripts\python.exe measure.py --packages-in packages_scanned.numbers --engine unity --workers 4 --cache .cache_validation --github-token YOUR_TOKEN
+```
+
+- `--engine` — restrict to `unity`, `ue5`, or `godot`.
+- `--workers` — number of parallel scan workers (default `8`).
+- `--cache` — directory for downloaded package archives (default `.cache_validation`).
+- `--github-token` — GitHub token for API rate limits; may also be set via the `GITHUB_TOKEN` environment variable instead of this flag.
 
 ## Run only against a CSV input
 

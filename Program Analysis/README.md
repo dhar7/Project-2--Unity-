@@ -166,25 +166,25 @@ Alternatively, download and extract the Linux archive from https://godotengine.o
 ### macOS
 
 ```sh
-mkdir -p "../../../Program Analysis/Assets/Editor"
-cp alg1unity.cs "../../../Program Analysis/Assets/Editor/alg1unity.cs"
-"/Applications/Unity/Hub/Editor/6000.0.32f1/Unity.app/Contents/MacOS/Unity" -batchmode -quit -projectPath "../../../Program Analysis" -importAsset Assets/icon.png -logFile -
+mkdir -p "Assets/Editor"
+cp alg1unity.cs "Assets/Editor/alg1unity.cs"
+"/Applications/Unity/Hub/Editor/6000.0.32f1/Unity.app/Contents/MacOS/Unity" -batchmode -quit -projectPath "." -importAsset Assets/icon.png -logFile -
 ```
 
 ### Windows PowerShell
 
 ```powershell
-New-Item -ItemType Directory -Force "..\..\..\Program Analysis\Assets\Editor"
-Copy-Item alg1unity.cs "..\..\..\Program Analysis\Assets\Editor\alg1unity.cs"
-& "$env:ProgramFiles\Unity\Hub\Editor\6000.0.32f1\Editor\Unity.exe" -batchmode -quit -projectPath "..\..\..\Program Analysis" -importAsset Assets\icon.png -logFile -
+New-Item -ItemType Directory -Force "Assets\Editor"
+Copy-Item alg1unity.cs "Assets\Editor\alg1unity.cs"
+& "$env:ProgramFiles\Unity\Hub\Editor\6000.0.32f1\Editor\Unity.exe" -batchmode -quit -projectPath "." -importAsset Assets\icon.png -logFile -
 ```
 
 ### Linux
 
 ```sh
-mkdir -p "../../../Program Analysis/Assets/Editor"
-cp alg1unity.cs "../../../Program Analysis/Assets/Editor/alg1unity.cs"
-"$HOME/Unity/Hub/Editor/6000.0.32f1/Editor/Unity" -batchmode -quit -projectPath "../../../Program Analysis" -importAsset Assets/icon.png -logFile -
+mkdir -p "Assets/Editor"
+cp alg1unity.cs "Assets/Editor/alg1unity.cs"
+"$HOME/Unity/Hub/Editor/6000.0.32f1/Editor/Unity" -batchmode -quit -projectPath "." -importAsset Assets/icon.png -logFile -
 ```
 
 ## 5. Run alg1ue.cpp
@@ -261,24 +261,28 @@ godot --headless --editor --path ../Attack_Database/A11 --import
 
 ## 7. Run alg2.gd
 
+`alg2.gd` scans a real Godot engine source checkout. Clone the Godot engine source tag matching the installed editor's `godot --version` output (for example `4.7.2-stable`) once, then point `GODOT_SOURCE` at it.
 
 ### macOS
 
 ```sh
-GODOT_SOURCE="$(cd ../.. && pwd)/godot-4.2-stable"
+git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git ../../godot-source
+GODOT_SOURCE="$(cd ../.. && pwd)/godot-source"
 godot --headless --path ../Attack_Database/A11 --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
 ```
 
 ### Windows PowerShell
 
 ```powershell
-$godotSource = (Resolve-Path "..\..\godot-4.2-stable").Path
+git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git "..\..\godot-source"
+$godotSource = (Resolve-Path "..\..\godot-source").Path
 godot --headless --path "..\Attack_Database\A11" --script (Join-Path (Get-Location) "alg2.gd") -- $godotSource
 ```
 
 ### Linux
 
 ```sh
-GODOT_SOURCE="$(cd ../.. && pwd)/godot-4.2-stable"
+git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git ../../godot-source
+GODOT_SOURCE="$(cd ../.. && pwd)/godot-source"
 godot --headless --path ../Attack_Database/A11 --script "$(pwd)/alg2.gd" -- "$GODOT_SOURCE"
 ```
