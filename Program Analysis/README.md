@@ -59,7 +59,7 @@ Unity Hub/Editor Linux support and availability depend on the release. Consult t
 
 ## 2. Install Unreal Engine
 
-Epic does not provide a supported cross-platform terminal command that installs the binary Unreal Engine distribution. The source build is available from Epic’s GitHub repository after linking an Epic account to GitHub and accepting Epic’s repository invitation. The source build steps below are terminal driven.
+
 
 ### macOS
 
